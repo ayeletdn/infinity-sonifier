@@ -83,6 +83,16 @@ export default function App() {
   const [flOn, setFlOn] = useState(true), [flFq, setFlFq] = useState(3000), [flRs, setFlRs] = useState(1);
   const [chOn, setChOn] = useState(false);
 
+  // Agent state
+  const [aiProvider, setAiProvider] = useState(""); // "claude" | "openai" | "gemini"
+  const [aiKey, setAiKey] = useState("");
+  const [aiConfigOpen, setAiConfigOpen] = useState(false);
+  const [agOpen, setAgOpen] = useState(false);
+  const [agMsgs, setAgMsgs] = useState([]);
+  const [agIn, setAgIn] = useState("");
+  const [agLoad, setAgLoad] = useState(false);
+  const aiActive = aiProvider && aiKey.length > 10;
+
   const setTrack = (ti, patch) => setTracks(prev => prev.map((t, i) => i === ti ? { ...t, ...(typeof patch === "function" ? patch(t) : patch) } : t));
   const getDigits = (t) => t.src === "custom" ? t.custom.replace(/[^0-9]/g, "") : DIGITS[t.src] || "";
 
@@ -152,15 +162,74 @@ export default function App() {
     Arcade: { scale: "major", spd: 120, atk: 0.001, dec: 0.15, sus: 0.2, rel: 0.1, rvOn: false, dlOn: false, flOn: false, dsOn: false, chOn: false },
     Arabic: { scale: "arabic", spd: 220, atk: 0.05, dec: 0.3, sus: 0.5, rel: 0.8, rvOn: true, rvDec: 3, rvWet: 0.35, dlOn: true, dlTm: 0.3, dlFb: 0.3, dlWet: 0.2, flOn: true, flFq: 4000, dsOn: false, chOn: false, root: "D" },
   };
-  const applyPreset = (p) => {
-    if (p.scale) setScale(p.scale); if (p.root) setRoot(p.root); if (p.spd != null) setSpd(p.spd);
-    if (p.atk != null) setAtk(p.atk); if (p.dec != null) setDec(p.dec); if (p.sus != null) setSus(p.sus); if (p.rel != null) setRel(p.rel);
-    if (p.rvOn != null) setRvOn(p.rvOn); if (p.rvDec != null) setRvDec(p.rvDec); if (p.rvWet != null) setRvWet(p.rvWet);
-    if (p.dlOn != null) setDlOn(p.dlOn); if (p.dlTm != null) setDlTm(p.dlTm); if (p.dlFb != null) setDlFb(p.dlFb); if (p.dlWet != null) setDlWet(p.dlWet);
-    if (p.dsOn != null) setDsOn(p.dsOn); if (p.dsAmt != null) setDsAmt(p.dsAmt);
-    if (p.flOn != null) setFlOn(p.flOn); if (p.flFq != null) setFlFq(p.flFq); if (p.flRs != null) setFlRs(p.flRs);
-    if (p.chOn != null) setChOn(p.chOn); if (p.rhyMode) setRhyMode(p.rhyMode);
+  const applyAdj = (a) => {
+    if (a.mapMode && MAP_MODES.includes(a.mapMode)) setMapMode(a.mapMode);
+    if (a.rhyMode && RHY_MODES.includes(a.rhyMode)) setRhyMode(a.rhyMode);
+    if (a.scale && SCALES[a.scale]) setScale(a.scale);
+    if (a.root && N12.includes(a.root)) setRoot(a.root);
+    if (a.baseOct != null) setBaseOct(Math.max(2, Math.min(6, a.baseOct)));
+    if (a.spd != null) setSpd(Math.max(50, Math.min(500, a.spd)));
+    if (a.atk != null) setAtk(a.atk); if (a.dec != null) setDec(a.dec);
+    if (a.sus != null) setSus(a.sus); if (a.rel != null) setRel(a.rel);
+    if (a.vol != null) setVol(a.vol);
+    if (a.rvOn != null) setRvOn(a.rvOn); if (a.rvDec != null) setRvDec(a.rvDec); if (a.rvWet != null) setRvWet(a.rvWet);
+    if (a.dlOn != null) setDlOn(a.dlOn); if (a.dlTm != null) setDlTm(a.dlTm); if (a.dlFb != null) setDlFb(a.dlFb); if (a.dlWet != null) setDlWet(a.dlWet);
+    if (a.dsOn != null) setDsOn(a.dsOn); if (a.dsAmt != null) setDsAmt(a.dsAmt);
+    if (a.flOn != null) setFlOn(a.flOn); if (a.flFq != null) setFlFq(a.flFq); if (a.flRs != null) setFlRs(a.flRs);
+    if (a.chOn != null) setChOn(a.chOn);
+    if (a.numTracks != null) setNumTracks(Math.max(1, Math.min(4, a.numTracks)));
+    if (a.tracks) { a.tracks.forEach((tp, i) => { if (i < 4) { if (tp.src) setTrack(i, { src: tp.src }); if (tp.octOff != null) setTrack(i, { octOff: tp.octOff }); if (tp.wav) setTrack(i, { wav: tp.wav }); if (tp.muted != null) setTrack(i, { muted: tp.muted }); } }); }
   };
+  const applyPreset = (p) => applyAdj(p);
+
+  // Agent system prompt (shared across providers)
+  const agentSystemPrompt = (st) => `You are a music AI inside a multi-track number sonification app. It plays up to 4 number tracks (π,e,φ,√2) simultaneously to create harmonics. Each track has its own source, octave offset(-3..+3), waveform, and mute state. Global settings control scale, mapping, rhythm, effects.
+State: ${JSON.stringify(st)}
+Global keys: mapMode(${MAP_MODES}), rhyMode(${RHY_MODES}), scale(${Object.keys(SCALES)}), root(any note), baseOct(2-6), spd(50-500ms), vol(-30..0), atk,dec,sus,rel, rvOn/rvDec/rvWet, dlOn/dlTm/dlFb/dlWet, dsOn/dsAmt, flOn/flFq/flRs, chOn, numTracks(1-4)
+You can also set per-track: tracks:[{src,octOff,wav,muted},...]
+Reply ONLY with valid JSON: {"message":"your explanation","adjustments":{...changed keys...}}`;
+
+  const sendAgent = async () => {
+    if (!agIn.trim() || agLoad || !aiActive) return;
+    const msg = agIn.trim(); setAgIn("");
+    setAgMsgs(p => [...p, { role: "user", text: msg }]); setAgLoad(true);
+    const st = { numTracks, tracks: tracks.slice(0, numTracks).map(t => ({ src: t.src, octOff: t.octOff, wav: t.wav, muted: t.muted })), mapMode, rhyMode, scale, root, baseOct, spd, vol, atk, dec, sus, rel, rvOn, rvDec, rvWet, dlOn, dlTm, dlFb, dlWet, dsOn, dsAmt, flOn, flFq, flRs, chOn };
+    const sysPrompt = agentSystemPrompt(st);
+
+    try {
+      let raw = "";
+      if (aiProvider === "claude") {
+        const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST",
+          headers: { "Content-Type": "application/json", "x-api-key": aiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+          body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, system: sysPrompt, messages: [{ role: "user", content: msg }] }) });
+        const data = await r.json();
+        if (data.error) throw new Error(data.error.message || "Claude API error");
+        raw = data.content.map(c => c.text || "").join("");
+      } else if (aiProvider === "openai") {
+        const r = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${aiKey}` },
+          body: JSON.stringify({ model: "gpt-4o-mini", max_tokens: 1000, messages: [{ role: "system", content: sysPrompt }, { role: "user", content: msg }] }) });
+        const data = await r.json();
+        if (data.error) throw new Error(data.error.message || "OpenAI API error");
+        raw = data.choices?.[0]?.message?.content || "";
+      } else if (aiProvider === "gemini") {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${aiKey}`, { method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ systemInstruction: { parts: [{ text: sysPrompt }] }, contents: [{ parts: [{ text: msg }] }] }) });
+        const data = await r.json();
+        if (data.error) throw new Error(data.error.message || "Gemini API error");
+        raw = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      }
+      const parsed = JSON.parse(raw.replace(/```json|```/g, "").trim());
+      if (parsed.adjustments) applyAdj(parsed.adjustments);
+      setAgMsgs(p => [...p, { role: "assistant", text: parsed.message || "Done!" }]);
+    } catch (e) {
+      setAgMsgs(p => [...p, { role: "assistant", text: `Error: ${e.message || "Something went wrong — check your API key and try again."}` }]);
+    }
+    setAgLoad(false);
+  };
+
+  const clearAiConfig = () => { setAiProvider(""); setAiKey(""); setAgMsgs([]); setAgOpen(false); };
 
   const bb = { border: `1px solid ${P.bd}`, background: P.sf, color: P.txd, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" };
 
@@ -245,7 +314,70 @@ export default function App() {
           {flOn && <div style={{ display: "flex", gap: 6, margin: "3px 0 5px 34px" }}><Knob label="Freq" value={flFq} min={100} max={15000} step={50} onChange={setFlFq} color={P.rose} unit="Hz" /><Knob label="Res" value={flRs} min={0} max={20} step={0.5} onChange={setFlRs} color={P.rose} /></div>}
           <Tog label="Chorus" active={chOn} onChange={setChOn} color={P.rose} /></Box></div>
 
-      <div style={{ textAlign: "center", padding: "16px 0 8px", borderTop: `1px solid ${P.bd}` }}>
-        <p style={{ fontSize: 8, color: P.txm, fontFamily: "monospace", letterSpacing: 1 }}>∞ Sonifier — Turn the digits of mathematical constants into music</p></div>
-    </div></div>);
+    <style>{`@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}`}</style>
+
+    {/* ═══════ GEAR / AI CONFIG ═══════ */}
+    <div style={{ position: "fixed", bottom: 20, right: 20, zIndex: 100, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
+
+      {/* AI Config Panel */}
+      {aiConfigOpen && <div style={{ width: 310, background: P.sf, border: `1px solid ${P.bd}`, borderRadius: 12, padding: 16, boxShadow: "0 8px 40px #000a" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <span style={{ fontFamily: "monospace", fontSize: 11, color: P.gold, fontWeight: 600, letterSpacing: 1 }}>⚙ AI AGENT SETUP</span>
+          <button onClick={() => setAiConfigOpen(false)} style={{ background: "none", border: "none", color: P.txm, cursor: "pointer", fontSize: 14 }}>✕</button></div>
+
+        <div style={{ background: P.bg, borderRadius: 6, padding: 10, marginBottom: 12, border: `1px solid ${P.bd}` }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 6 }}>
+            <span style={{ fontSize: 10, color: P.txm }}>🔒</span>
+            <span style={{ fontSize: 8, color: P.txm, fontFamily: "monospace", lineHeight: 1.4 }}>Your API key is never stored. It stays in memory only for this session and is sent directly from your browser to the provider.</span></div></div>
+
+        <div style={{ fontSize: 7, color: P.txm, textTransform: "uppercase", letterSpacing: 1, fontFamily: "monospace", fontWeight: 700, marginBottom: 6 }}>Provider</div>
+        <div style={{ display: "flex", gap: 4, marginBottom: 12 }}>
+          {[{ k: "claude", l: "Claude", c: "#d4943c" }, { k: "openai", l: "ChatGPT", c: "#4dd8c8" }, { k: "gemini", l: "Gemini", c: "#9b7eef" }].map(p =>
+            <button key={p.k} onClick={() => setAiProvider(p.k)} style={{ flex: 1, padding: "6px 0", borderRadius: 5, border: `1px solid ${aiProvider === p.k ? p.c : P.bd}`, background: aiProvider === p.k ? p.c + "20" : "transparent", color: aiProvider === p.k ? p.c : P.txd, fontSize: 9, fontFamily: "monospace", cursor: "pointer", fontWeight: aiProvider === p.k ? 700 : 400 }}>{p.l}</button>)}
+        </div>
+
+        {aiProvider && <>
+          <div style={{ fontSize: 7, color: P.txm, textTransform: "uppercase", letterSpacing: 1, fontFamily: "monospace", fontWeight: 700, marginBottom: 4 }}>API Key</div>
+          <input value={aiKey} onChange={e => setAiKey(e.target.value)}
+            placeholder={aiProvider === "claude" ? "sk-ant-..." : aiProvider === "openai" ? "sk-..." : "AIza..."}
+            type="password"
+            style={{ width: "100%", padding: "7px 9px", background: P.bg, border: `1px solid ${P.bd}`, borderRadius: 4, color: P.tx, fontFamily: "monospace", fontSize: 10, outline: "none", marginBottom: 10 }} />
+        </>}
+
+        <div style={{ display: "flex", gap: 6 }}>
+          {aiActive && <button onClick={() => { setAiConfigOpen(false); setAgOpen(true); }} style={{ flex: 1, padding: "7px 0", borderRadius: 5, border: "none", background: P.gold, color: P.bg, fontFamily: "monospace", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>Open Agent</button>}
+          {(aiProvider || aiKey) && <button onClick={clearAiConfig} style={{ padding: "7px 12px", borderRadius: 5, border: `1px solid ${P.rose}`, background: "transparent", color: P.rose, fontFamily: "monospace", fontSize: 9, cursor: "pointer" }}>Clear Key</button>}
+        </div>
+      </div>}
+
+      {/* Agent Chat Panel */}
+      {agOpen && aiActive && <div style={{ width: 310, height: 380, background: P.sf, border: `1px solid ${P.bd}`, borderRadius: 12, display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: "0 8px 40px #000a" }}>
+        <div style={{ padding: "8px 12px", borderBottom: `1px solid ${P.bd}`, display: "flex", justifyContent: "space-between", alignItems: "center", background: P.sfh }}>
+          <span style={{ fontFamily: "monospace", fontSize: 10, color: P.gold, fontWeight: 600, letterSpacing: 1 }}>🤖 {aiProvider === "claude" ? "CLAUDE" : aiProvider === "openai" ? "CHATGPT" : "GEMINI"} AGENT</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button onClick={() => { setAgOpen(false); setAiConfigOpen(true); }} title="Settings" style={{ background: "none", border: "none", color: P.txm, cursor: "pointer", fontSize: 12, padding: 0 }}>⚙</button>
+            <button onClick={() => setAgOpen(false)} style={{ background: "none", border: "none", color: P.txm, cursor: "pointer", fontSize: 14, padding: 0 }}>✕</button></div></div>
+        <div style={{ flex: 1, overflowY: "auto", padding: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+          {agMsgs.length === 0 && <div style={{ textAlign: "center", padding: 14 }}>
+            <div style={{ fontSize: 24, marginBottom: 5 }}>🎵</div>
+            <p style={{ fontSize: 9, color: P.txm, fontFamily: "monospace", lineHeight: 1.5 }}>Ask me to shape the harmonics!</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 8 }}>
+              {["Dreamy 3-track harmony", "Make π and e duet", "Chaotic all 4 tracks", "Zen with Japanese scale"].map(s =>
+                <button key={s} onClick={() => setAgIn(s)} style={{ padding: "4px 8px", borderRadius: 4, border: `1px solid ${P.bd}`, background: "transparent", color: P.txd, fontSize: 8, fontFamily: "monospace", cursor: "pointer", textAlign: "left" }}>{s}</button>)}</div></div>}
+          {agMsgs.map((m, i) => <div key={i} style={{ alignSelf: m.role === "user" ? "flex-end" : "flex-start", maxWidth: "85%", padding: "6px 10px", borderRadius: 8, background: m.role === "user" ? P.gold + "22" : P.sfh, border: `1px solid ${m.role === "user" ? P.goldD : P.bd}`, color: m.role === "user" ? P.gold : P.tx, fontSize: 10, lineHeight: 1.4 }}>{m.text}</div>)}
+          {agLoad && <div style={{ alignSelf: "flex-start", padding: "6px 10px", borderRadius: 8, background: P.sfh, border: `1px solid ${P.bd}`, color: P.txm, fontSize: 10, fontFamily: "monospace" }}><span style={{ animation: "pulse 1s infinite" }}>Thinking...</span></div>}
+        </div>
+        <div style={{ padding: "7px 9px", borderTop: `1px solid ${P.bd}`, display: "flex", gap: 6 }}>
+          <input value={agIn} onChange={e => setAgIn(e.target.value)} onKeyDown={e => e.key === "Enter" && sendAgent()} placeholder="Shape the harmonics..."
+            style={{ flex: 1, padding: "6px 8px", background: P.bg, border: `1px solid ${P.bd}`, borderRadius: 4, color: P.tx, fontFamily: "monospace", fontSize: 10, outline: "none" }} />
+          <button onClick={sendAgent} disabled={agLoad} style={{ padding: "6px 10px", borderRadius: 4, border: "none", background: P.gold, color: P.bg, fontFamily: "monospace", fontSize: 10, fontWeight: 700, cursor: "pointer", opacity: agLoad ? 0.5 : 1 }}>Send</button></div>
+      </div>}
+
+      {/* FAB buttons */}
+      <div style={{ display: "flex", gap: 8 }}>
+        {aiActive && !agOpen && <button onClick={() => setAgOpen(true)} style={{ width: 48, height: 48, borderRadius: "50%", border: `2px solid ${P.gold}`, background: P.sf, color: P.gold, fontSize: 18, cursor: "pointer", boxShadow: `0 4px 20px ${P.goldG}`, display: "flex", alignItems: "center", justifyContent: "center" }}>🤖</button>}
+        {!aiConfigOpen && !agOpen && <button onClick={() => setAiConfigOpen(true)} style={{ width: 48, height: 48, borderRadius: "50%", border: `1px solid ${P.bd}`, background: P.sf, color: aiActive ? P.gold : P.txm, fontSize: 20, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: aiActive ? `0 4px 20px ${P.goldG}` : "none" }}>⚙</button>}
+      </div>
+    </div>
+  </div>);
 }
